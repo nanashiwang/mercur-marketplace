@@ -1,0 +1,69 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: mercur-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mercur}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mercur_password_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-mercur}
+    volumes:
+      - /volume3/docker/mercur/data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mercur} -d ${POSTGRES_DB:-mercur}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: mercur-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - /volume3/docker/mercur/data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    image: mercur-marketplace-api:latest
+    container_name: mercur-api
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MEDUSA_BACKEND_URL: ${MEDUSA_BACKEND_URL:-http://localhost:9000}
+        MERCUR_VENDOR_URL: ${MERCUR_VENDOR_URL:-http://localhost:9000/seller}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-9000}:9000"
+    environment:
+      NODE_ENV: production
+      PORT: 9000
+      MEDUSA_WORKER_MODE: shared
+      DATABASE_URL: postgres://${POSTGRES_USER:-mercur}:${POSTGRES_PASSWORD:-mercur_password_change_me}@postgres:5432/${POSTGRES_DB:-mercur}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-change_me_jwt_secret}
+      COOKIE_SECRET: ${COOKIE_SECRET:-change_me_cookie_secret}
+      MEDUSA_BACKEND_URL: ${MEDUSA_BACKEND_URL:-http://localhost:9000}
+      STORE_CORS: ${STORE_CORS:-http://localhost:8000}
+      ADMIN_CORS: ${ADMIN_CORS:-http://localhost:9000}
+      VENDOR_CORS: ${VENDOR_CORS:-http://localhost:9000}
+      AUTH_CORS: ${AUTH_CORS:-http://localhost:9000}
+      MERCUR_VENDOR_URL: ${MERCUR_VENDOR_URL:-http://localhost:9000/seller}
+    volumes:
+      - /volume3/docker/mercur/data/uploads:/app/.medusa/server/static
+    command: sh -c "npm run predeploy && npm run start -- -H 0.0.0.0 -p 9000"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:9000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
